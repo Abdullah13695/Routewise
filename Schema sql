@@ -1,0 +1,9 @@
+-- Module 1 & 6 database (MySQL) from the proposal's 7 tables
+CREATE DATABASE IF NOT EXISTS routewise; USE routewise;
+CREATE TABLE Users(id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(100), email VARCHAR(150) UNIQUE, password_hash VARCHAR(255), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE Vehicles(id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, type VARCHAR(50), km_per_litre DOUBLE, FOREIGN KEY(user_id) REFERENCES Users(id));
+CREATE TABLE Locations(id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, name VARCHAR(150), lat DOUBLE, lon DOUBLE, FOREIGN KEY(user_id) REFERENCES Users(id));
+CREATE TABLE Routes(id INT AUTO_INCREMENT PRIMARY KEY, user_id INT, start_name VARCHAR(150), distance_km DOUBLE, duration_min DOUBLE, fuel_cost DOUBLE, objective VARCHAR(20), FOREIGN KEY(user_id) REFERENCES Users(id));
+CREATE TABLE Route_Stops(id INT AUTO_INCREMENT PRIMARY KEY, route_id INT, seq INT, name VARCHAR(150), lat DOUBLE, lon DOUBLE, FOREIGN KEY(route_id) REFERENCES Routes(id));
+CREATE TABLE Journey_History(id INT AUTO_INCREMENT PRIMARY KEY, route_id INT, status ENUM('planned','completed') DEFAULT 'planned', saved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(route_id) REFERENCES Routes(id));
+CREATE TABLE AI_Recommendations(id INT AUTO_INCREMENT PRIMARY KEY, route_id INT, question TEXT, answer TEXT, FOREIGN KEY(route_id) REFERENCES Routes(id));
