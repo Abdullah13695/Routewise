@@ -1,0 +1,143 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RouteWise AI</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1b1f24;--mu:#667;--ac:#1f6feb;--bd:#dde1e6}
+@media(prefers-color-scheme:dark){:root{--bg:#14171a;--card:#1d2125;--tx:#e8eaed;--mu:#9aa;--bd:#333a41}}
+*{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--tx)}
+header{padding:12px 20px;background:var(--ac);color:#fff;font-weight:600}
+main{display:grid;grid-template-columns:380px 1fr;gap:12px;padding:12px}
+@media(max-width:850px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:12px}
+h3{margin:0 0 8px;font-size:15px}input,select,button{font:inherit;padding:7px;border-radius:6px;border:1px solid var(--bd);background:var(--card);color:var(--tx)}
+button{background:var(--ac);color:#fff;border:0;cursor:pointer}button.s{background:var(--bd);color:var(--tx);padding:3px 7px}
+.row{display:flex;gap:6px;margin-bottom:6px}.row input{flex:1;min-width:0}
+li{display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px}li span{flex:1}
+#map{height:520px;border-radius:10px}table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:4px;border-bottom:1px solid var(--bd);text-align:left}
+#chatlog{max-height:200px;overflow:auto;font-size:13px;margin-bottom:6px;white-space:pre-wrap}.u{color:var(--ac)}.sug{background:var(--bd);padding:4px;border-radius:4px;cursor:pointer;margin:2px 0}
+</style></head><body>
+<header>RouteWise AI — Smart Route Optimization</header>
+<main>
+<div>
+ <div class="card"><h3>1. Start &amp; stops (Module 2)</h3>
+  <div class="row"><input id="q" placeholder="Search a place, e.g. F-10 Markaz Islamabad"><button onclick="search()">Search</button></div>
+  <div id="results"></div>
+  <b>Start:</b> <span id="start">— not set —</span>
+  <ul id="stops" style="padding:0;list-style:none"></ul></div>
+ <div class="card"><h3>2. Vehicle &amp; objective (Modules 3–4)</h3>
+  <div class="row"><input id="kmpl" type="number" value="12" step="0.1" title="km per litre"><input id="price" type="number" value="270" title="fuel price per litre"></div>
+  <small style="color:var(--mu)">km per litre · fuel price per litre</small>
+  <div class="row" style="margin-top:6px"><select id="obj"><option value="distance">Minimize distance</option><option value="duration">Minimize time</option></select>
+  <button onclick="optimize()">Optimize route</button></div><div id="err" style="color:#d33"></div></div>
+ <div class="card"><h3>3. AI assistant (Module 5)</h3><div id="chatlog"></div>
+  <div class="row"><input id="ask" placeholder="Why is this order better?"><button onclick="chat()">Ask</button></div></div>
+</div>
+<div><div id="map"></div>
+ <div class="card" style="margin-top:12px"><h3>Comparison</h3><div id="cmp">Run an optimization to see results.</div></div>
+ <div class="card"><h3>Journey history (Module 6 — saved in browser for now)</h3><div id="hist"></div></div></div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map=L.map('map').setView([33.69,73.04],11);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+let start=null,stops=[],layers=[],last=null;
+const $=id=>document.getElementById(id);
+// Place search via OpenStreetMap's Nominatim geocoder
+async function search(){
+  const r=await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=4&q='+encodeURIComponent($('q').value));
+  const j=await r.json(); $('results').innerHTML=j.length?'':'<small>No results.</small>';
+  j.forEach(p=>{const d=document.createElement('div');d.className='sug';
+    d.innerHTML=p.display_name.slice(0,60)+' &nbsp;<button class="s" data-k="s">Start</button> <button class="s" data-k="a">Add stop</button>';
+    d.onclick=e=>{const k=e.target.dataset.k;if(!k)return;const pt={name:p.display_name.split(',')[0],lat:+p.lat,lon:+p.lon,fixed:false};
+      if(k=='s')start=pt;else stops.push(pt);$('results').innerHTML='';render();};
+    $('results').appendChild(d);});
+}
+function render(){
+  $('start').textContent=start?start.name:'— not set —';
+  $('stops').innerHTML='';
+  stops.forEach((s,i)=>{const li=document.createElement('li');
+    li.innerHTML=`<span>${i+1}. ${s.name}</span><label title="keep this stop in place"><input type=checkbox ${s.fixed?'checked':''}> fixed</label>
+    <button class=s>↑</button><button class=s>↓</button><button class=s>✕</button>`;
+    const [c,u,d,x]=li.querySelectorAll('input,button');
+    c.onchange=()=>s.fixed=c.checked;
+    u.onclick=()=>{if(i>0){[stops[i-1],stops[i]]=[stops[i],stops[i-1]];render()}};
+    d.onclick=()=>{if(i<stops.length-1){[stops[i+1],stops[i]]=[stops[i],stops[i+1]];render()}};
+    x.onclick=()=>{stops.splice(i,1);render()};$('stops').appendChild(li);});
+  layers.forEach(l=>map.removeLayer(l));layers=[];
+  [start,...stops].filter(Boolean).forEach((p,i)=>layers.push(L.marker([p.lat,p.lon]).addTo(map).bindPopup(i?i+'. '+p.name:'Start: '+p.name)));
+}
+// Send points to the C++ backend, which runs OSRM + Nearest Neighbor + 2-opt + fuel maths
+async function optimize(){
+  $('err').textContent='';
+  if(!start||stops.length<2){$('err').textContent='Set a start and at least 2 stops.';return}
+  let j;
+  try{
+    const r=await fetch('/api/optimize',{method:'POST',body:JSON.stringify({points:[start,...stops],objective:$('obj').value,kmpl:+$('kmpl').value,fuelPrice:+$('price').value})});
+    j=await r.json(); if(j.error)throw new Error(j.error);
+  }catch(e){
+    try{ j=await optimizeLocal(); $('err').textContent='C++ backend not reachable: used the in-browser fallback.'; }
+    catch(e2){ $('err').textContent='Routing failed. Check your internet connection and the stops.'; return }
+  }
+  last=j; draw(j); show(j); saveHistory(j);
+}
+// Fallback: same algorithm (OSRM matrix + Nearest Neighbor + 2-opt) running in the browser
+async function optimizeLocal(){
+  const pts=[start,...stops], n=pts.length, OS='https://router.project-osrm.org';
+  const c=pts.map(p=>p.lon+','+p.lat).join(';');
+  const t=await (await fetch(OS+'/table/v1/driving/'+c+'?annotations=duration,distance')).json();
+  if(t.code!=='Ok')throw 0;
+  const m=$('obj').value=='duration'?t.durations:t.distances;
+  const cost=o=>o.slice(1).reduce((s,x,i)=>s+m[o[i]][x],0);
+  const fixed=pts.map(p=>!!p.fixed), orig=[...Array(n).keys()]; let o=[0];
+  if(fixed.some(x=>x))o=[...orig]; else{const used=new Set([0]);while(o.length<n){const cur=o[o.length-1];let b=-1;
+    for(let j=1;j<n;j++)if(!used.has(j)&&(b<0||m[cur][j]<m[cur][b]))b=j;used.add(b);o.push(b)}}
+  let imp=true;while(imp){imp=false;for(let i=1;i<n-1;i++)for(let k=i+1;k<n;k++){
+    if(o.slice(i,k+1).some(x=>fixed[x]))continue;
+    const cd=[...o.slice(0,i),...o.slice(i,k+1).reverse(),...o.slice(k+1)];
+    if(cost(cd)+1e-9<cost(o)){o=cd;imp=true}}}
+  const sum=async ord=>{
+    const km=ord.slice(1).reduce((s,x,i)=>s+t.distances[ord[i]][x],0)/1000;
+    const min=ord.slice(1).reduce((s,x,i)=>s+t.durations[ord[i]][x],0)/60;
+    const L=km/(+$('kmpl').value||1);
+    let g=null;try{const cc=ord.map(i=>pts[i].lon+','+pts[i].lat).join(';');
+      const r=await (await fetch(OS+'/route/v1/driving/'+cc+'?overview=full&geometries=geojson')).json();g=r.routes[0].geometry}catch(e){}
+    return{order:ord,names:ord.map(i=>pts[i].name),km,minutes:min,litres:L,cost:L*(+$('price').value),geometry:g}};
+  return{original:await sum(orig),optimized:await sum(o)};
+}
+function draw(j){
+  layers.forEach(l=>map.removeLayer(l));layers=[];
+  [['original','#888',true],['optimized','#1f6feb',false]].forEach(([k,col,dash])=>{
+    if(j[k].geometry){const l=L.geoJSON(j[k].geometry,{style:{color:col,weight:5,dashArray:dash?'8':null,opacity:.8}}).addTo(map);layers.push(l);if(k=='optimized')map.fitBounds(l.getBounds())}});
+  j.optimized.names.forEach((n,i)=>{const p=[start,...stops].find(x=>x.name==n);layers.push(L.marker([p.lat,p.lon]).addTo(map).bindPopup((i?i+'. ':'Start: ')+n))});
+}
+function show(j){
+  const row=(l,o)=>`<tr><th>${l}</th><td>${o.names.join(' → ')}</td><td>${o.km.toFixed(1)} km</td><td>${o.minutes.toFixed(0)} min</td><td>${o.litres.toFixed(2)} L</td><td>${o.cost.toFixed(0)}</td></tr>`;
+  const sv=j.original.km-j.optimized.km;
+  $('cmp').innerHTML=`<table><tr><th></th><th>Order</th><th>Distance</th><th>Time</th><th>Fuel</th><th>Cost</th></tr>${row('Original',j.original)}${row('Optimized',j.optimized)}</table>
+  <small>Grey dashed = original, blue = optimized. Saves ${sv.toFixed(1)} km. Estimates only; real traffic may differ.</small>`;
+}
+function saveHistory(j){
+  const h=JSON.parse(localStorage.getItem('rw_hist')||'[]');
+  h.unshift({t:new Date().toLocaleString(),names:j.optimized.names,km:j.optimized.km,min:j.optimized.minutes,cost:j.optimized.cost});
+  localStorage.setItem('rw_hist',JSON.stringify(h.slice(0,20)));showHist();
+}
+function showHist(){
+  const h=JSON.parse(localStorage.getItem('rw_hist')||'[]');
+  $('hist').innerHTML=h.length?'<table>'+h.map(x=>`<tr><td>${x.t}</td><td>${x.names.length-1} stops</td><td>${x.km.toFixed(1)} km</td><td>${x.min.toFixed(0)} min</td><td>${x.cost.toFixed(0)}</td></tr>`).join('')+'</table>':'No journeys yet.';
+}
+function localAnswer(q){
+  if(!last)return 'Please run Optimize route first, then ask me about the result.';
+  const o=last.original,p=last.optimized,ql=q.toLowerCase();
+  if(/fuel|cost|petrol|money|expens/.test(ql))
+    return `Optimized: ${p.litres.toFixed(2)} L, cost ${p.cost.toFixed(0)}. Original: ${o.litres.toFixed(2)} L, cost ${o.cost.toFixed(0)}. Difference: ${(o.cost-p.cost).toFixed(0)}.`;
+  return `Recommended order: ${p.names.join(' → ')}. It is ${p.km.toFixed(1)} km / ${p.minutes.toFixed(0)} min, versus ${o.km.toFixed(1)} km / ${o.minutes.toFixed(0)} min for your original order (saves ${(o.km-p.km).toFixed(1)} km and ${(o.minutes-p.minutes).toFixed(0)} min). Nearest Neighbor visits close stops first, then 2-opt removes crossing paths. Estimates ignore live traffic.`;
+}
+async function chat(){
+  const q=$('ask').value;if(!q)return;$('ask').value='';
+  $('chatlog').innerHTML+=`<div class=u>You: ${q.replace(/</g,'&lt;')}</div>`;
+  try{const r=await fetch('/api/chat',{method:'POST',body:JSON.stringify({question:q,context:last?{original:{...last.original,geometry:undefined},optimized:{...last.optimized,geometry:undefined}}:{}})});
+  const j=await r.json();$('chatlog').innerHTML+=`<div>AI: ${(j.reply||'').replace(/</g,'&lt;')}</div>`;$('chatlog').scrollTop=1e6;}catch(e){$('chatlog').innerHTML+='<div>AI (offline mode): '+localAnswer(q).replace(/</g,'&lt;')+'</div>'}
+}
+showHist();
+</script></body></html>
